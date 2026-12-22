@@ -26,9 +26,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -44,8 +42,8 @@ private val Accent = Color(0xFFE53935)
 
 class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var sensorManager: SensorManager
-    private val readings = mutableStateMapOf<Int, List<Float>>()
-    private val accuracies = mutableStateMapOf<Int, String>()
+    private val readings = mutableStateMapOf<String, List<Float>>()
+    private val accuracies = mutableStateMapOf<String, String>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -61,53 +59,48 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 SensorHome(
                     sensors = sensorManager.getSensorList(Sensor.TYPE_ALL).sortedBy { it.name.lowercase() },
                     readings = readings,
-                    accuracies = accuracies,
-                    onStart = { sensorManager.getSensorList(Sensor.TYPE_ALL).forEach {
-                        sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
-                    } },
-                    onStop = { sensorManager.unregisterListener(this) }
+                    accuracies = accuracies
                 )
             }
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::sensorManager.isInitialized) {
+            sensorManager.getSensorList(Sensor.TYPE_ALL).forEach {
+                sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+            }
+        }
+    }
+
+    override fun onPause() {
+        if (::sensorManager.isInitialized) sensorManager.unregisterListener(this)
+        super.onPause()
+    }
+
     override fun onSensorChanged(event: SensorEvent) {
-        readings[event.sensor.type] = event.values.copyOf().toList()
+        readings[sensorKey(event.sensor)] = event.values.copyOf().toList()
     }
 
     override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) {
-        accuracies[sensor.type] = when (accuracy) {
+        accuracies[sensorKey(sensor)] = when (accuracy) {
             SensorManager.SENSOR_STATUS_ACCURACY_HIGH -> "High"
             SensorManager.SENSOR_STATUS_ACCURACY_MEDIUM -> "Medium"
             SensorManager.SENSOR_STATUS_ACCURACY_LOW -> "Low"
             else -> "Unreliable"
         }
     }
-
-    override fun onPause() {
-        super.onPause()
-        sensorManager.unregisterListener(this)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        // Listeners are attached by the composable lifecycle below.
-    }
 }
+
+private fun sensorKey(sensor: Sensor) = "${sensor.type}:${sensor.name}"
 
 @Composable
 private fun SensorHome(
     sensors: List<Sensor>,
-    readings: Map<Int, List<Float>>,
-    accuracies: Map<Int, String>,
-    onStart: () -> Unit,
-    onStop: () -> Unit
+    readings: Map<String, List<Float>>,
+    accuracies: Map<String, String>
 ) {
-    DisposableEffect(Unit) {
-        onStart()
-        onDispose { onStop() }
-    }
-
     Column(
         modifier = Modifier.fillMaxSize().background(Background).padding(horizontal = 20.dp, vertical = 18.dp)
     ) {
@@ -138,8 +131,9 @@ private fun SensorHome(
         Text("AVAILABLE SENSORS", color = SecondaryText, fontSize = 10.sp, letterSpacing = 1.5.sp)
         Spacer(Modifier.height(8.dp))
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(sensors, key = { "${it.type}:${it.name}" }) { sensor ->
-                SensorCard(sensor, readings[sensor.type], accuracies[sensor.type])
+            items(sensors, key = { sensorKey(it) }) { sensor ->
+                val key = sensorKey(sensor)
+                SensorCard(sensor, readings[key], accuracies[key])
             }
             item {
                 Spacer(Modifier.height(12.dp))
@@ -165,7 +159,7 @@ private fun SensorCard(sensor: Sensor, values: List<Float>?, accuracy: String?) 
             Text("${sensor.vendor}  ·  v${sensor.version}", color = SecondaryText, fontSize = 10.sp)
             Spacer(Modifier.height(9.dp))
             Text(
-                values?.mapIndexed { index, value -> " ${axisName(index)} ${String.format(Locale.US, "%.4f", value)}" }
+                values?.mapIndexed { index, value -> "${axisName(index)} ${String.format(Locale.US, "%.4f", value)}" }
                     ?.joinToString("   ") ?: "Waiting for sensor data…",
                 color = PrimaryText, fontSize = 11.sp
             )
